@@ -34,6 +34,10 @@ _MACHINERY_DISPLAY_KINDS = frozenset({"internal_notification", "process_complete
 # Loop exit stamped when a machinery turn ends with the model adding nothing.
 NOTIFICATION_NO_REPLY_EXIT = "notification_no_reply"
 
+# Loop exit stamped when the model, on any turn, repeatedly stops cleanly after hidden thinking
+# with nothing visible (``empty_response_guard.declined_reply``): a chosen silence, not a fault.
+DECLINED_REPLY_EXIT = "declined_reply"
+
 # Assistant row persisted for that exit: the same marker a deliberate no-reply on a human
 # turn already leaves in the transcript (gateway.response_filters.LIVE_GATEWAY_SILENT_MARKERS).
 MACHINERY_NO_REPLY_ROW = "[SILENT]"
@@ -121,7 +125,8 @@ def _retry_empty(
         if empty_candidate else _empty_guard.DEFAULT_EMPTY_RETRY_BUDGET
     )
     deterministic = empty_candidate and _empty_guard.deterministic_empty(agent)
-    if not (empty_candidate and agent._empty_content_retries < budget and not deterministic):
+    declined = empty_candidate and _empty_guard.declined_reply(agent)
+    if not (empty_candidate and agent._empty_content_retries < budget and not deterministic and not declined):
         return None, None, deterministic
     agent._empty_content_retries += 1
     n = agent._empty_content_retries
@@ -365,6 +370,24 @@ def recover_empty_response(
     )
     if action is not None:
         return _verdict(action, interrupt_result)
+
+    # The model thought and then chose to say nothing, twice: end the turn as silence. A fallback
+    # provider would only answer a message the primary model deliberately left unanswered.
+    if _truly_empty and _empty_candidate and _empty_guard.declined_reply(agent):
+        logger.info(
+            "Model ended its turn with hidden thinking and no reply %d times — treating it as a "
+            "deliberate no-reply (model=%s provider=%s)",
+            agent._empty_content_retries + 1, agent.model, agent.provider,
+        )
+        agent._clear_status_buffer()
+        agent._empty_content_retries = 0
+        agent._drop_trailing_empty_response_scaffolding(messages)
+        assistant_msg = agent._build_assistant_message(assistant_message, finish_reason)
+        assistant_msg["content"] = MACHINERY_NO_REPLY_ROW
+        append_message(messages, assistant_msg)
+        _turn_exit_reason = DECLINED_REPLY_EXIT
+        final_response = ""
+        return _verdict("break")
 
     if _truly_empty and _deterministic_empty:
         logger.warning(

@@ -75,6 +75,9 @@ class EmptyAttempt:
     usage_present: bool
     zero_output: bool
     observed_generation: bool
+    # Usage proves tokens were generated, yet neither content nor reasoning text reached us:
+    # the model thought (hidden or omitted thinking) and then chose to say nothing.
+    hidden_generation: bool = False
 
     @property
     def signature(self) -> tuple:
@@ -195,6 +198,7 @@ def record_empty_attempt(
             usage_present=usage_present,
             zero_output=zero_output,
             observed_generation=bool(observed_generation),
+            hidden_generation=usage_present and not zero_output and not observed_generation,
         )
     )
 
@@ -224,6 +228,27 @@ def deterministic_empty(agent: Any) -> bool:
         not a.usage_present and not a.observed_generation for a in attempts
     )
     return same_signature and (usage_proves_empty or response_proves_empty)
+
+
+def declined_reply(agent: Any) -> bool:
+    """True when the model keeps ending its turn on purpose with nothing to say.
+
+    Requires >= 2 consecutive attempts with an identical (model, provider, ``stop``)
+    signature, each one usage-proven to have generated tokens that never surfaced as
+    content or reasoning text. That is a clean stop after hidden thinking, the shape a
+    reasoning model returns when it decides not to answer (told to stay quiet, nothing to
+    add). The provider answered normally, so re-billing the input or switching providers
+    cannot produce an answer the model chose not to give.
+    """
+    if not guard_enabled(agent):
+        return False
+    attempts = getattr(agent, _ATTEMPTS_ATTR, None) or []
+    if len(attempts) < 2:
+        return False
+    first = attempts[0]
+    return first.finish_reason == "stop" and all(
+        a.signature == first.signature and a.hidden_generation for a in attempts
+    )
 
 
 def empty_retry_budget(agent: Any, response: Any) -> int:
