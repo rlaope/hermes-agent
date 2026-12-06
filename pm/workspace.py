@@ -688,6 +688,11 @@ def core_requirement_error(declaration, extras: Iterable[str] | None = None,
     a placeholder); with none (``unknown``) nothing is judged. It is read only for a plugin
     that names core: the read walks git, and every plugin passes here at startup.
     """
+    if declaration.external or (declaration.pyproject is None and not declaration.requirements):
+        # Nothing to judge. Every plugin passes here at startup and almost none declares
+        # requirements: answering before the imports below keeps pm.install and
+        # packaging.markers (~20-40 ms) off the start-up path.
+        return None
     import tomllib
 
     from packaging.markers import default_environment
@@ -696,8 +701,6 @@ def core_requirement_error(declaration, extras: Iterable[str] | None = None,
     from hermes_cli.plugins_manifest import running_hermes_version
     from pm.install import _extra_key
 
-    if declaration.external:
-        return None
     environment = default_environment() if target is None else target
     specs, installed = list(declaration.requirements), set()
     if declaration.pyproject is not None:

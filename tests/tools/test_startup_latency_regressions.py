@@ -130,6 +130,37 @@ class TestLazyMcpSdk:
         # original) must materialize the symbol instead of AttributeError.
         assert mcp_tool.StdioServerParameters is not None
 
+class TestToolDiscoveryImportFootprint:
+    def test_tool_discovery_leaves_adapter_stack_and_packaging_unimported(self):
+        """Plugin discovery runs in every CLI/one-shot process: a deferred platform's client tools
+        reach ``gateway.platforms._shared`` and every manifest passes the Hermes-fit gate, but
+        neither may drag in the adapter stack or the packaging/PM install modules."""
+        import subprocess
+
+        heavy = ("gateway.platforms.base", "gateway.session", "pm.install", "packaging.requirements")
+        code = (
+            "import sys, tools.schemas; "
+            f"loaded = [m for m in {heavy!r} if m in sys.modules]; "
+            "assert not loaded, loaded; "
+            "assert 'gateway.platforms._shared' in sys.modules; "
+            "print('ok')"
+        )
+        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False)
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        assert "ok" in proc.stdout
+
+    def test_platform_facade_still_exports_its_surface(self):
+        from gateway import platforms
+        from gateway.platforms.base import BasePlatformAdapter, SendResult
+        from gateway.platforms.event import MessageEvent
+
+        assert platforms.BasePlatformAdapter is BasePlatformAdapter
+        assert platforms.SendResult is SendResult
+        assert platforms.MessageEvent is MessageEvent
+        with pytest.raises(AttributeError):
+            platforms.NotAName
+
+
 class TestBannerUpdateCheckNonBlocking:
     def test_banner_does_not_block_on_pending_update_check(self):
         """When the prefetch hasn't finished, the banner path must return in

@@ -130,6 +130,10 @@ def applicable_requirements(specs: tuple[str, ...] | list[str]) -> tuple[str, ..
     would replace that checkout; direct URLs bypass the reviewed package source.
     Markers must survive snapshots built for a different Python or platform.
     """
+    if not specs:
+        # Every manifest read at plugin discovery lands here, nearly always with no requirements:
+        # skip the packaging import (~10-20 ms) on the start-up path.
+        return ()
     from packaging.requirements import Requirement
     from packaging.utils import canonicalize_name
 
