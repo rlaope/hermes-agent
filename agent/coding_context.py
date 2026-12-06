@@ -135,6 +135,18 @@ _TODO_SENTENCE = (
     "`path:line` instead of pasting whole files."
 )
 _NO_TODO_SENTENCE = "- Reference code as `path:line` instead of pasting whole files."
+# Each extra model round-trip costs seconds; a chain inside the session kernel costs
+# milliseconds. Only sessions whose toolset backs every named tool get the line, so a
+# session without execute_code (or its sandbox stubs) is never told to use it.
+_CODE_MODE_TOOLS = frozenset({"execute_code", "search_files", "read_file", "patch", "terminal"})
+_CODE_MODE_SENTENCE = (
+    "- Chain dependent steps in one `execute_code` call when each step follows "
+    "mechanically from the last — search, read the hits, apply an edit you have "
+    "already decided on, run the tests and print only the failures. Its "
+    "`hermes_tools` expose `search_files`, `read_file`, `patch` and `terminal`, "
+    "and kernel variables persist between calls. Use direct tool calls when you "
+    "must read a result in full before deciding what to change."
+)
 # Clearly non-coding skill categories (deny-list; coding-adjacent and custom ones keep full entries).
 _NON_CODING_SKILL_CATEGORIES = (
     "apple", "communication", "cooking", "creative", "email", "finance", "gaming", "gifs", "health", "media",
@@ -349,6 +361,8 @@ class RuntimeMode:
             brief = self.profile.guidance
             if valid_tool_names is not None and "todo_list" not in valid_tool_names:
                 brief = brief.replace(_TODO_SENTENCE, _NO_TODO_SENTENCE)
+            if valid_tool_names is not None and _CODE_MODE_TOOLS <= set(valid_tool_names):
+                brief = f"{brief}\n{_CODE_MODE_SENTENCE}"
             family = _model_family(self.model)
             if family is not None:
                 brief = f"{brief}\n{_EDIT_FORMAT_GUIDANCE[family][1]}"

@@ -61,6 +61,46 @@ class TestCodingBriefTodoGating:
         assert "todo_list" in brief
 
 
+class TestCodingBriefExecuteCodeGating:
+    """The brief steers dependent read/search/edit/test chains into one execute_code call
+    only when the session can back every tool that line names."""
+
+    _CODE_MODE = {"execute_code", "search_files", "read_file", "patch", "terminal"}
+
+    def _brief(self, valid_tool_names, model=None):
+        from agent.coding_context import CODING_PROFILE, RuntimeMode
+        mode = RuntimeMode(profile=CODING_PROFILE, surface="cli", cwd=Path.cwd(), model=model)
+        prefix, _ws, _tr = mode.system_prompt_parts(valid_tool_names=valid_tool_names, workspace_block="")
+        return prefix[0]
+
+    def test_chain_line_present_with_execute_code(self):
+        brief = self._brief(self._CODE_MODE | {"todo_list", "write_file"})
+        assert "execute_code" in brief and "hermes_tools" in brief
+
+    def test_no_chain_line_without_execute_code(self):
+        brief = self._brief(self._CODE_MODE - {"execute_code"})
+        assert "execute_code" not in brief and "hermes_tools" not in brief
+
+    def test_no_chain_line_when_a_named_stub_is_missing(self):
+        for missing in self._CODE_MODE - {"execute_code"}:
+            assert "execute_code" not in self._brief(self._CODE_MODE - {missing}), missing
+
+    def test_unknown_toolset_gets_no_chain_line(self):
+        assert "execute_code" not in self._brief(None)
+
+    def test_named_stubs_are_sandbox_tools(self):
+        # The line names hermes_tools functions; each must be one the sandbox can expose.
+        from tools.code_execution_tool import SANDBOX_ALLOWED_TOOLS
+        assert self._CODE_MODE - {"execute_code"} <= SANDBOX_ALLOWED_TOOLS
+
+    def test_brief_is_byte_stable_across_rebuilds(self):
+        # The system prompt is rebuilt per turn from the same session toolset; the bytes must not move.
+        names = sorted(self._CODE_MODE)
+        first = self._brief(set(names), model="anthropic/claude-opus-4.8")
+        assert first == self._brief(frozenset(names), model="anthropic/claude-opus-4.8")
+        assert first == self._brief(list(reversed(names)), model="anthropic/claude-opus-4.8")
+
+
 class TestEssentialSkillsUndisableable:
     def test_agent_side_reader_strips_essential(self, monkeypatch, tmp_path):
         import agent.skill_utils as su
