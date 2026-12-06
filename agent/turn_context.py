@@ -692,6 +692,14 @@ _PER_TURN_RESET_STATE: tuple[tuple[str, Any], ...] = (
 )
 
 
+def _prewarm_terminal_env(agent: Any, effective_task_id: str) -> None:
+    """Start the task's local terminal env in the background when the session has the terminal
+    tool, so the shell-snapshot bootstrap of its first call overlaps the turn's first model call."""
+    if "terminal" in (getattr(agent, "valid_tool_names", None) or ()):
+        from terminal_backends.lifecycle import start_task_env_prewarm
+        start_task_env_prewarm(effective_task_id)
+
+
 def _reset_per_turn_agent_state(agent: Any) -> None:
     """Reset retry counters, guardrails, iteration and run budgets at turn start."""
     for name, value in _PER_TURN_RESET_STATE:
@@ -1288,6 +1296,7 @@ def build_turn_context(
         persist_user_timestamp, persist_user_platform_id,
     )
     _reset_per_turn_agent_state(agent)
+    _prewarm_terminal_env(agent, effective_task_id)
 
     _preview_text = summarize_user_message_for_log(user_message)
     _msg_preview = _preview_text[:80] + ("..." if len(_preview_text) > 80 else "")

@@ -7,6 +7,7 @@ Split out of ``tools/terminal_tool.py``; every public/patched name is re-importe
 so ``tools.terminal_tool.<name>`` keeps resolving (and monkeypatching) as before.
 """
 
+import contextvars
 import logging
 import sys
 import inspect
@@ -300,6 +301,39 @@ def ensure_task_env(task_id: Optional[str] = None):
             env_type, effective_task_id[:8],
         )
         return new_env
+
+
+def start_task_env_prewarm(task_id: Optional[str]) -> threading.Thread:
+    """Bring up *task_id*'s local terminal env on a daemon thread and return the thread.
+
+    The first terminal call of a task pays the shell-snapshot bootstrap (``init_session``:
+    a login ``bash`` plus the ``export -p`` dump, 230-590 ms) before its command runs; started
+    at turn start, that bootstrap overlaps the turn's first model call instead. The worker
+    resolves the env exactly as the terminal tool does (``_plan_execution`` then
+    ``_acquire_env``: same cache key, cwd and per-task creation lock), so the first call either
+    finds the env cached or waits on that lock for the bootstrap already running. It runs in a
+    copy of the caller's context, so the session key, terminal scope, hosted scope and profile
+    home that pick the key are the turn's own; the snapshot itself never carries per-session
+    vars (``environment_session_env``). Daemon: exit never waits for it.
+    """
+    thread = threading.Thread(
+        target=contextvars.copy_context().run, args=(_prewarm_task_env, task_id),
+        name="terminal-prewarm", daemon=True,
+    )
+    thread.start()
+    return thread
+
+
+def _prewarm_task_env(task_id: Optional[str]) -> None:
+    """Worker of :func:`start_task_env_prewarm`. Local backend only: a remote backend's bring-up
+    starts containers or SSH sessions, which a turn that never runs a command must not pay for."""
+    from tools.terminal_tool import _acquire_env, _plan_execution  # health: allow PLC0415 -- tools.terminal_tool imports this module at load; read at call time like every sibling here
+    try:
+        plan = _plan_execution("", task_id=task_id, timeout=None, background=False, _host_local=False)
+        if plan.env_type == "local":
+            _acquire_env(plan, task_id)
+    except Exception:  # best effort: the first terminal call creates the env and reports the failure
+        logger.debug("terminal env prewarm skipped for task %s", (task_id or "")[:8], exc_info=True)
 
 
 def is_persistent_env(task_id: str) -> bool:
