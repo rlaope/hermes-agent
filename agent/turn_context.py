@@ -951,6 +951,9 @@ def _collect_pre_llm_call_context(
             platform=getattr(agent, "platform", None) or "",
             parent_session_id=getattr(agent, "_parent_session_id", None) or "",
             sender_id=getattr(agent, "_user_id", None) or "",
+            # The tools this session sends the model, so a hook does not inject guidance that names
+            # a tool the model cannot call (the model then spends a round-trip looking for it).
+            tool_names=sorted(getattr(agent, "valid_tool_names", None) or ()),
         )
         try:
             # Spill oversized per-hook context to disk so a runaway plugin can't inflate every subsequent
